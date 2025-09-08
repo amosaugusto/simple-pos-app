@@ -23,16 +23,37 @@ import {
 import { ProductForm } from "@/components/shared/product/ProductForm";
 import { Form } from "@/components/ui/form";
 import { useForm } from "react-hook-form";
-import { productFormSchema, ProductFormSchema } from "@/forms/product";
+import { productFormSchema, type ProductFormSchema } from "@/forms/product";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
+import { Bucket } from "@/server/bucket";
+import {
+  deleteFileFromBucket,
+  extractPathFromSupabaseUrl,
+} from "@/lib/supabase";
+
+type UpdateProductSchema = {
+  id: string;
+  name: string;
+  price: number;
+  categoryId: string;
+  imageUrl?: string;
+};
 
 const ProductsPage: NextPageWithLayout = () => {
   const apiUtils = api.useUtils();
 
   const [uploadedCreateProductImageUrl, setUploadedCreateProductImageUrl] =
     useState<string | null>(null);
+  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null);
+  const [deleteUploadImageUrl, setDeleteUploadImageUrl] = useState<
+    string | null
+  >(null);
   const [createProductDialogOpen, setCreateProductDialogOpen] = useState(false);
+  const [editProduct, setEditProduct] = useState<string | null>(null);
+  const [editProductDialogOpen, setEditProductDialogOpen] = useState(false);
+  const [deleteProductId, setDeleteProductId] = useState<string | null>(null);
+  const [deleteProductDialogOpen, setDeleteProductDialogOpen] = useState(false);
 
   const { data: products } = api.product.getProducts.useQuery({
     categoryId: "all",
@@ -52,6 +73,10 @@ const ProductsPage: NextPageWithLayout = () => {
     resolver: zodResolver(productFormSchema),
   });
 
+  const updateProductForm = useForm({
+    resolver: zodResolver(productFormSchema),
+  });
+
   const handleSubmitCreateProduct = (values: ProductFormSchema) => {
     if (!uploadedCreateProductImageUrl) {
       toast("Please upload a product image first!");
@@ -64,6 +89,68 @@ const ProductsPage: NextPageWithLayout = () => {
       categoryId: values.categoryId,
       imageUrl: uploadedCreateProductImageUrl,
     });
+  };
+
+  const { mutate: updateProduct } = api.product.updateProductById.useMutation({
+    onSuccess: async () => {
+      await apiUtils.product.getProducts.invalidate();
+      toast("Successfully edited a product");
+      if (deleteUploadImageUrl) {
+        await deleteFileFromBucket({
+          path: deleteUploadImageUrl,
+          bucket: Bucket.ProductImages,
+        });
+      }
+
+      setEditProductDialogOpen(false);
+      setUploadedImageUrl(null);
+      setDeleteUploadImageUrl(null);
+      updateProductForm.reset();
+    },
+  });
+
+  const { mutate: deleteProduct } = api.product.deleteProductById.useMutation({
+    onSuccess: async () => {
+      await apiUtils.product.getProducts.invalidate();
+      toast("Succesfully deleted a product");
+      setDeleteProductDialogOpen(false);
+    },
+  });
+
+  const handleSubmitUpdateProduct = (product: UpdateProductSchema) => {
+    setEditProduct(product.id);
+    setEditProductDialogOpen(true);
+    setUploadedImageUrl(product.imageUrl ?? "");
+    if (product.imageUrl) {
+      const path = extractPathFromSupabaseUrl(product.imageUrl);
+      setDeleteUploadImageUrl(path);
+    }
+
+    updateProductForm.reset({
+      name: product.name,
+      price: product.price,
+      categoryId: product.categoryId,
+      imageUrl: product.imageUrl ?? "",
+    });
+  };
+
+  const handleUpdateProduct = (values: ProductFormSchema) => {
+    if (!editProduct) return;
+    updateProduct({
+      id: editProduct,
+      ...values,
+      imageUrl: uploadedImageUrl ?? "",
+    });
+  };
+
+  const handleSubmitDeleteProduct = (productId: string) => {
+    setDeleteProductId(productId);
+    setDeleteProductDialogOpen(true);
+  };
+
+  const handleDeleteProduct = () => {
+    if (!deleteProductId) return;
+    deleteProduct({ productId: deleteProductId });
   };
 
   return (
@@ -136,10 +223,69 @@ const ProductsPage: NextPageWithLayout = () => {
               price={product.price}
               image={product.imageUrl ?? ""}
               category={product.category.name}
+              onEdit={() =>
+                handleSubmitUpdateProduct({
+                  id: product.id,
+                  name: product.name,
+                  price: product.price,
+                  categoryId: product.category.id,
+                  imageUrl: product.imageUrl ?? "",
+                })
+              }
+              onDelete={() => handleSubmitDeleteProduct(product.id)}
             />
           );
         })}
       </div>
+
+      {/* ===== Edit Dialog ===== */}
+      <AlertDialog
+        open={editProductDialogOpen}
+        onOpenChange={setEditProductDialogOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Update Product</AlertDialogTitle>
+          </AlertDialogHeader>
+
+          <Form {...updateProductForm}>
+            <ProductForm
+              onSubmit={handleUpdateProduct}
+              onChangeImageUrl={(url) => setUploadedImageUrl(url)}
+            />
+          </Form>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              onClick={updateProductForm.handleSubmit(handleUpdateProduct)}
+            >
+              Update Product
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ===== Delete Dialog ===== */}
+      <AlertDialog
+        open={deleteProductDialogOpen}
+        onOpenChange={setDeleteProductDialogOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Are you sure you want to delete this product?
+            </AlertDialogTitle>
+          </AlertDialogHeader>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button variant="destructive" onClick={handleDeleteProduct}>
+              Delete
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 };

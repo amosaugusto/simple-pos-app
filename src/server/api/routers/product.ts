@@ -82,4 +82,46 @@ export const productRouter = createTRPCRouter({
 
     return data;
   }),
+
+  deleteProductById: protectedProcedure
+    .input(
+      z.object({
+        productId: z.string(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const { db } = ctx;
+
+      await db.product.delete({
+        where: {
+          id: input.productId,
+        },
+      });
+    }),
+
+  updateProductById: protectedProcedure
+    .input(
+      z.object({
+        id: z.string(),
+        name: z.string().min(3).max(100),
+        price: z.coerce.number().min(1000),
+        categoryId: z.string(),
+        imageUrl: z.string().url(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const { db } = ctx;
+
+      await db.product.update({
+        where: {
+          id: input.id,
+        },
+        data: {
+          name: input.name,
+          price: input.price,
+          categoryId: input.categoryId,
+          imageUrl: input.imageUrl,
+        },
+      });
+    }),
 });
